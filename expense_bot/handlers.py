@@ -41,6 +41,7 @@ from expense_bot.formatting import (
     date_label,
     export_csv,
     format_entry_line,
+    format_link,
     format_logged,
     format_recurring_line,
     format_report,
@@ -464,6 +465,17 @@ async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(format_stats(db.user_stats(_conn(context), utc_now())))
 
 
+async def cmd_link(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Owner only and left out of the menu, like /stats: issues the Apple Pay shortcut's token, revoking the old one."""
+    config = context.bot_data["config"]
+    if update.effective_user.id != config.owner_id or not config.wallet_url:
+        return
+    conn, user, _ = _user(update, context)
+    token = secrets.token_urlsafe(32)
+    db.set_wallet_token(conn, user.user_id, token)
+    await update.message.reply_text(format_link(config.wallet_url, token), parse_mode=ParseMode.HTML)
+
+
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     _user(update, context)
     await update.message.reply_text(HELP_TEXT)
@@ -513,6 +525,7 @@ COMMANDS = {
     "start": cmd_start, "currency": cmd_currency, "undo": cmd_undo, "recent": cmd_recent, "cancel": cmd_cancel,
     "report": cmd_report, "upcoming": cmd_upcoming, "recurring": cmd_recurring, "notify": cmd_notify,
     "export": cmd_export, "deleteaccount": cmd_deleteaccount, "help": cmd_help, "stats": cmd_stats,
+    "link": cmd_link,
 }
 
 

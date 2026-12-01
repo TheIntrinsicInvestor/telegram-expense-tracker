@@ -84,6 +84,26 @@ def format_stats(s: UserStats) -> str:
             "Active means they logged an entry themselves.")
 
 
+def format_link(url: str, token: str) -> str:
+    """Telegram HTML: tapping a <code> block copies it."""
+    return ("Apple Pay shortcut settings. Sending /link again cancels these.\n\n"
+            f"URL:\n<code>{escape(url)}</code>\n\n"
+            f"Authorization header value:\n<code>Bearer {escape(token)}</code>\n\n"
+            "Delete this message once both are in the shortcut.")
+
+
+def format_wallet_logged(e: Entry, currency: str, today: date, foreign_amount: str | None) -> str:
+    text = "Apple Pay: " + format_logged(e, currency, today)
+    if foreign_amount:
+        text += (f"\nThis was paid in another currency ({foreign_amount}). Tap Edit and send the amount "
+                 f"in {currency} once your bank shows it.")
+    return text
+
+
+def format_wallet_unreadable(amount: object) -> str:
+    return f"An Apple Pay payment came in but its amount ({str(amount)[:40]}) couldn't be read. Log it by hand."
+
+
 NO_RECURRING ="No recurring payments. Add one with /recurring 12 netflix monthly."
 
 

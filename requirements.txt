@@ -1,5 +1,6 @@
 python-telegram-bot[job-queue]==22.5
 playwright==1.63.0
 python-dotenv>=1.0
+aiohttp>=3.10
 tzdata
 pytest>=8

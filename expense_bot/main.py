@@ -9,7 +9,7 @@ from telegram.constants import ParseMode
 from telegram.error import Forbidden
 from telegram.ext import Application, ContextTypes
 
-from expense_bot import db, jobs
+from expense_bot import db, jobs, wallet
 from expense_bot.card import build_card_html
 from expense_bot.clock import local_today, utc_now
 from expense_bot.config import load_config
@@ -55,10 +55,15 @@ async def nightly_backup(context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def post_init(app: Application) -> None:
     await app.bot.set_my_commands([BotCommand(name, description) for name, description in BOT_COMMANDS])
+    config = app.bot_data["config"]
+    if config.wallet_port:
+        app.bot_data["wallet"] = await wallet.start(app.bot_data["conn"], app.bot, config.owner_id, config.wallet_port)
 
 
 async def post_shutdown(app: Application) -> None:
     await app.bot_data["renderer"].close()
+    if "wallet" in app.bot_data:
+        await app.bot_data["wallet"].cleanup()
 
 
 def main() -> None:

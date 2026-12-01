@@ -63,6 +63,23 @@ def test_owner_id_is_optional(env_file):
     assert load_config().owner_id == 2141
 
 
+def test_wallet_settings(env_file):
+    env_file.write_text("TEST_TELEGRAM_TOKEN=abc\n" + PATHS, encoding="utf-8")
+    assert load_config().wallet_port is None
+    env_file.write_text("TEST_TELEGRAM_TOKEN=abc\nOWNER_ID=2\nWALLET_PORT=8091\nWALLET_URL=https://x/wallet\n" + PATHS,
+                        encoding="utf-8")
+    cfg = load_config()
+    assert (cfg.wallet_port, cfg.wallet_url) == (8091, "https://x/wallet")
+
+
+@pytest.mark.parametrize("extra", ["WALLET_PORT=8091\n", "WALLET_URL=https://x\n",
+                                   "WALLET_PORT=8091\nWALLET_URL=https://x\n"])
+def test_wallet_needs_port_url_and_owner(env_file, extra):
+    env_file.write_text("TEST_TELEGRAM_TOKEN=abc\n" + extra + PATHS, encoding="utf-8")
+    with pytest.raises(RuntimeError, match="WALLET_PORT"):
+        load_config()
+
+
 @pytest.mark.parametrize("code",["has space", "aB3+x/9=", "café", "x" * 65])
 def test_load_config_rejects_codes_telegram_cannot_carry(env_file, code):
     env_file.write_text(f"TEST_TELEGRAM_TOKEN=abc\nDB_PATH=/d.db\nBACKUP_DIR=/b\nINVITE_CODE={code}\n", encoding="utf-8")

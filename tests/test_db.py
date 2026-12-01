@@ -54,7 +54,7 @@ def test_user_stats(conn):
 
 
 def test_schema_version(conn):
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_ensure_user_defaults(conn):
@@ -171,5 +171,5 @@ def test_migrates_v1_database(tmp_path):
     c.execute("PRAGMA user_version = 1")
     c.close()
     c = connect(path)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 3
     assert c.execute("SELECT notified FROM entries").fetchone()[0] == 1

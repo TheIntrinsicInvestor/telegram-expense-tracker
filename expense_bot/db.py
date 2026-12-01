@@ -1,5 +1,6 @@
 """All SQLite access. Every function that touches user data filters on user_id."""
 
+import hashlib
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -9,7 +10,7 @@ from expense_bot.models import Entry, Recurring, User
 from expense_bot.money import round2
 from expense_bot.recurring import next_occurrence
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 REMINDER_GRACE_DAYS = 7  # a reminder missed while the bot was down is still sent this late
 
 _SCHEMA = """
@@ -51,6 +52,11 @@ CREATE TABLE user_keywords (
     category TEXT NOT NULL,
     PRIMARY KEY (user_id, word)
 );
+CREATE TABLE wallet_tokens (
+    user_id INTEGER PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
 CREATE INDEX idx_entries_user_date ON entries (user_id, date);
 CREATE INDEX idx_entries_user_id ON entries (user_id, id);
 """
@@ -69,11 +75,18 @@ def connect(path: str | Path) -> sqlite3.Connection:
         with conn:
             conn.executescript(_SCHEMA)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-    elif version == 1:
+        return conn
+    if version == 1:
         # v2: entries.notified, 0 while a recurring payment's "Recurring: ..." message is unsent.
         with conn:
             conn.execute("ALTER TABLE entries ADD COLUMN notified INTEGER NOT NULL DEFAULT 1")
             conn.execute("PRAGMA user_version = 2")
+    if version <= 2:
+        # v3: wallet_tokens, the hashed token /link gives the Apple Pay shortcut.
+        with conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS wallet_tokens (user_id INTEGER PRIMARY KEY "
+                         "REFERENCES users ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)")
+            conn.execute("PRAGMA user_version = 3")
     return conn
 
 
@@ -242,6 +255,26 @@ def learn_word(conn: sqlite3.Connection, user_id: int, word: str, category: str)
 def learned_words(conn: sqlite3.Connection, user_id: int) -> dict[str, str]:
     rows = conn.execute("SELECT word, category FROM user_keywords WHERE user_id = ?", (user_id,))
     return {r["word"]: r["category"] for r in rows}
+
+
+# --- Apple Pay shortcut token (only a hash is stored) ---
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def set_wallet_token(conn: sqlite3.Connection, user_id: int, token: str) -> None:
+    """Replaces the user's token, so the previous one stops working."""
+    _write(conn, "INSERT INTO wallet_tokens (user_id, token_hash, created_at) VALUES (?, ?, ?) "
+                 "ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash, "
+                 "created_at = excluded.created_at",
+           (user_id, _token_hash(token), _now_iso()))
+
+
+def wallet_token_user(conn: sqlite3.Connection, token: str) -> int | None:
+    """The user a shortcut token belongs to. Looks up by token, not user_id: the token is the caller's identity."""
+    row = conn.execute("SELECT user_id FROM wallet_tokens WHERE token_hash = ?", (_token_hash(token),)).fetchone()
+    return row["user_id"] if row else None
 
 
 # --- recurring payments ---

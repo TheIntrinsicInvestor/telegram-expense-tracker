@@ -10,6 +10,10 @@ def round2(x: float) -> float:
     return float(Decimal(repr(float(x))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+def symbol(currency: str) -> str | None:
+    return _SYMBOLS.get(currency)
+
+
 def fmt_money(amount: float, currency: str) -> str:
     value = round2(amount)
     sign = "-" if value < 0 else ""
