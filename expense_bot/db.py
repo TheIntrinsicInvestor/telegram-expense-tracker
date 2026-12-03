@@ -223,6 +223,17 @@ def set_entry_category(conn: sqlite3.Connection, user_id: int, entry_id: int, ca
                   (category, entry_id, user_id)) == 1
 
 
+def rename_entry(conn: sqlite3.Connection, user_id: int, entry_id: int, note: str, category: str) -> bool:
+    return _write(conn, "UPDATE entries SET note = ?, category = ? WHERE id = ? AND user_id = ?",
+                  (note, category, entry_id, user_id)) == 1
+
+
+def name_history(conn: sqlite3.Connection, user_id: int) -> list[tuple[str, float]]:
+    """(note, amount) of every entry the user logged themselves, recurring payments left out."""
+    rows = conn.execute("SELECT note, amount FROM entries WHERE user_id = ? AND recurring_id IS NULL", (user_id,))
+    return [(r["note"], r["amount"]) for r in rows]
+
+
 def delete_entry(conn: sqlite3.Connection, user_id: int, entry_id: int) -> bool:
     return _write(conn, "DELETE FROM entries WHERE id = ? AND user_id = ?", (entry_id, user_id)) == 1
 

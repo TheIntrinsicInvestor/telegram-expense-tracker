@@ -14,10 +14,11 @@ from aiohttp import web
 
 from expense_bot import db
 from expense_bot.categories import resolve
-from expense_bot.clock import local_today, utc_now
+from expense_bot.clock import local_now, utc_now
 from expense_bot.formatting import format_wallet_logged, format_wallet_unreadable
-from expense_bot.handlers import category_keyboard, entry_keyboard, logged_keyboard
+from expense_bot.handlers import category_keyboard, entry_keyboard, name_keyboard
 from expense_bot.money import symbol
+from expense_bot.naming import PLACEHOLDER, guess_name, top_names
 from expense_bot.parser import MAX_NOTE_LENGTH, parse_amount, tidy_note
 from expense_bot.ratelimit import RateLimiter
 
@@ -43,7 +44,7 @@ def read_amount(raw: object, currency: str) -> tuple[float, bool] | None:
 
 def read_merchant(raw: object) -> str:
     words = raw.split() if isinstance(raw, str) else []
-    return tidy_note(words)[:MAX_NOTE_LENGTH] if words else "Apple Pay"
+    return tidy_note(words)[:MAX_NOTE_LENGTH] if words else PLACEHOLDER
 
 
 @dataclass
@@ -78,8 +79,12 @@ async def receive(request: web.Request) -> web.Response:
         await _send(state, format_wallet_unreadable(body.get("amount")), None)
         return web.json_response({"ok": False}, status=400)
     amount, foreign = read
+    now = local_now(user.timezone, utc_now())
+    today = now.date()
+    history = db.name_history(state.conn, user_id)
     note = read_merchant(body.get("merchant"))
-    today = local_today(user.timezone, utc_now())
+    if note == PLACEHOLDER:
+        note = guess_name(amount, now.time(), history) or PLACEHOLDER
     category = resolve(note, db.learned_words(state.conn, user_id))
     entry_id = db.add_entry(state.conn, user_id, amount, category or "Other", note, today, today)
     entry = db.get_entry(state.conn, user_id, entry_id)
@@ -87,11 +92,14 @@ async def receive(request: web.Request) -> web.Response:
     text = format_wallet_logged(entry, user.currency, today, str(body["amount"]) if foreign else None)
     if foreign:
         markup = entry_keyboard(entry_id)
+    elif note == PLACEHOLDER:
+        text += "\nWhat was it?"
+        markup = name_keyboard(entry_id, top_names(history, note))
     elif category is None:
         text += "\nPick a category:"
         markup = category_keyboard(entry_id)
     else:
-        markup = logged_keyboard(entry_id)
+        markup = name_keyboard(entry_id, top_names(history, note))
     await _send(state, text, markup)
     return web.json_response({"ok": True})
 

@@ -88,7 +88,39 @@ def test_logs_payment_and_tells_owner(conn):
     kwargs = bot.send_message.call_args.kwargs
     assert kwargs["chat_id"] == OWNER
     assert kwargs["text"] == "Apple Pay: Logged £4.20 · Eating Out · Pret A Manger · today"
-    assert [b.text for row in kwargs["reply_markup"].inline_keyboard for b in row] == ["Undo", "Change category"]
+    assert [b.text for row in kwargs["reply_markup"].inline_keyboard for b in row] == ["Other...", "Undo",
+                                                                                        "Change category"]
+
+
+def buttons(bot):
+    return [b.text for row in bot.send_message.call_args.kwargs["reply_markup"].inline_keyboard for b in row]
+
+
+def test_blank_merchant_is_named_by_time_with_usual_names_offered(conn):
+    for note in ("Coffee", "Coffee", "Dinner", "Lunch"):
+        db.add_entry(conn, OWNER, 3.5, "Eating Out", note, TODAY, TODAY)
+    status, bot = post(conn, {"amount": "£7.33", "merchant": ""})  # 12:00 in London
+    assert status == 200
+    entry = db.all_entries(conn, OWNER)[-1]
+    assert (entry.note, entry.category) == ("Lunch", "Eating Out")
+    assert bot.send_message.call_args.kwargs["text"] == "Apple Pay: Logged £7.33 · Eating Out · Lunch · today"
+    assert buttons(bot) == ["Coffee", "Dinner", "Other...", "Undo", "Change category"]
+
+
+def test_blank_merchant_named_by_a_repeated_amount(conn):
+    for _ in range(3):
+        db.add_entry(conn, OWNER, 1.92, "Eating Out", "Coffee", TODAY, TODAY)
+    post(conn, {"amount": "£1.92", "merchant": ""})
+    assert db.all_entries(conn, OWNER)[-1].note == "Coffee"
+
+
+def test_blank_merchant_without_a_guess_asks(conn, monkeypatch):
+    monkeypatch.setattr(wallet, "utc_now", lambda: datetime(2026, 12, 1, 16, 30, tzinfo=timezone.utc))
+    db.add_entry(conn, OWNER, 2, "Transport", "Bike", TODAY, TODAY)
+    status, bot = post(conn, {"amount": "£7.33", "merchant": ""})
+    assert db.all_entries(conn, OWNER)[-1].note == "Apple Pay"
+    assert bot.send_message.call_args.kwargs["text"].endswith("\nWhat was it?")
+    assert buttons(bot) == ["Bike", "Other...", "Undo", "Change category"]
 
 
 def test_unknown_merchant_asks_for_category(conn):

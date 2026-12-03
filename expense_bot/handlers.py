@@ -46,10 +46,11 @@ from expense_bot.formatting import (
     format_recurring_line,
     format_report,
     format_stats,
+    format_wallet_logged,
 )
 from expense_bot.models import User
 from expense_bot.money import fmt_money
-from expense_bot.parser import ParseError, parse_entry, parse_recurring
+from expense_bot.parser import MAX_NOTE_LENGTH, ParseError, parse_entry, parse_recurring, tidy_note
 from expense_bot.ratelimit import RateLimiter
 from expense_bot.render import CardRenderer
 from expense_bot.reports import build_report
@@ -90,6 +91,16 @@ def category_keyboard(entry_id: int) -> InlineKeyboardMarkup:
 def entry_keyboard(entry_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton("Edit", callback_data=f"edit:{entry_id}"),
                                   InlineKeyboardButton("Delete", callback_data=f"del:{entry_id}")]])
+
+
+def name_keyboard(entry_id: int, names: list[str]) -> InlineKeyboardMarkup:
+    """One tap to rename an Apple Pay entry to one of the user's usual names, or type another."""
+    data = [f"nm:{entry_id}:{name}" for name in names]
+    buttons = [InlineKeyboardButton(name, callback_data=d) for name, d in zip(names, data)
+               if len(d.encode()) <= 64]  # Telegram's limit for callback data
+    buttons.append(InlineKeyboardButton("Other...", callback_data=f"nmo:{entry_id}"))
+    rows = [buttons[i:i + 3] for i in range(0, len(buttons), 3)]
+    return InlineKeyboardMarkup(rows + list(logged_keyboard(entry_id).inline_keyboard))
 
 
 def _arg_id(data: str, position: int = 1) -> int:
@@ -139,6 +150,17 @@ async def gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     conn, user, today = _user(update, context)
+    if context.user_data.pop("editing_name", False):
+        entry_id = _take_editing(context.user_data)
+        if entry_id is not None:
+            entry = _rename(conn, user, entry_id, update.message.text)
+            context.user_data["saved_update"] = update.update_id
+            if entry is None:
+                await update.message.reply_text(STALE)
+            else:
+                await update.message.reply_text(f"Updated {format_entry_line(entry, user.currency, today)}",
+                                                reply_markup=logged_keyboard(entry.id))
+            return
     parsed = parse_entry(update.message.text, today)
     if isinstance(parsed, ParseError):
         await update.message.reply_text(parsed.message)
@@ -196,6 +218,42 @@ async def on_change_category(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     await query.edit_message_text(format_logged(entry, user.currency, today) + "\nPick a category:",
                                   reply_markup=category_keyboard(entry.id))
+
+
+def _rename(conn: sqlite3.Connection, user: User, entry_id: int, raw: str):
+    """Gives the entry a new name; the category follows the name when the name has a known one."""
+    note = tidy_note(raw.split())[:MAX_NOTE_LENGTH] if raw.split() else ""
+    entry = db.get_entry(conn, user.user_id, entry_id)
+    if entry is None or not note:
+        return None
+    category = resolve(note, db.learned_words(conn, user.user_id)) or entry.category
+    db.rename_entry(conn, user.user_id, entry_id, note, category)
+    return db.get_entry(conn, user.user_id, entry_id)
+
+
+async def on_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    conn, user, today = _user(update, context)
+    _, entry_id, name = query.data.split(":", 2)
+    entry = _rename(conn, user, int(entry_id), name)
+    if entry is None:
+        await query.edit_message_text(STALE)
+        return
+    await query.edit_message_text(format_wallet_logged(entry, user.currency, today, None),
+                                  reply_markup=logged_keyboard(entry.id))
+
+
+async def on_name_other(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    conn, user, _ = _user(update, context)
+    entry = db.get_entry(conn, user.user_id, _arg_id(query.data))
+    if entry is None:
+        await query.edit_message_text(STALE)
+        return
+    context.user_data.update(editing=entry.id, editing_at=time.monotonic(), editing_name=True)
+    await query.message.reply_text("Send the name, e.g. Sushi with Tom. /cancel to stop.")
 
 
 # --- undo, delete, recent, edit ---
@@ -268,6 +326,7 @@ async def on_edit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     context.user_data["editing"] = entry.id
     context.user_data["editing_at"] = time.monotonic()
+    context.user_data.pop("editing_name", None)
     await query.message.reply_text("Send the corrected entry, e.g. 16 lunch 05/10. /cancel to stop.")
 
 
@@ -280,6 +339,7 @@ def _take_editing(user_data: dict) -> int | None:
 
 async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     _user(update, context)
+    context.user_data.pop("editing_name", None)
     stopped = _take_editing(context.user_data) is not None
     await update.message.reply_text("Edit cancelled." if stopped else "Nothing to cancel.")
 
@@ -545,6 +605,8 @@ def register(app: Application, conn: sqlite3.Connection) -> None:
     app.add_handler(CallbackQueryHandler(on_change_category, pattern=r"^chcat:\d+$"))
     app.add_handler(CallbackQueryHandler(on_category, pattern=r"^cat:\d+:\d+$"))
     app.add_handler(CallbackQueryHandler(on_edit, pattern=r"^edit:\d+$"))
+    app.add_handler(CallbackQueryHandler(on_name, pattern=r"^nm:\d+:.+$"))
+    app.add_handler(CallbackQueryHandler(on_name_other, pattern=r"^nmo:\d+$"))
     app.add_handler(CallbackQueryHandler(on_currency_button, pattern=r"^cur:[A-Z]{3}$"))
     app.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND, on_text))
     app.add_handler(MessageHandler(filters.UpdateType.EDITED_MESSAGE & filters.TEXT, on_edited))
