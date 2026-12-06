@@ -193,6 +193,17 @@ def test_rate_limited(conn):
     assert len(db.all_entries(conn, OWNER)) == 1
 
 
+@pytest.mark.parametrize("token, raw, status", [
+    (TOKEN, None, 200), ("wrong", None, 401), (TOKEN, "x" * (wallet.MAX_BODY_BYTES + 1), 413),
+], ids=["saved", "bad-token", "oversized"])
+def test_every_request_is_logged_without_token_or_body(conn, caplog, token, raw, status):
+    caplog.set_level("INFO", logger=wallet.__name__)
+    assert post(conn, {"amount": "4.20", "merchant": "Pret"}, token=token, raw=raw)[0] == status
+    lines = [r.getMessage() for r in caplog.records if "Apple Pay request" in r.getMessage()]
+    assert len(lines) == 1 and f"-> {status}" in lines[0]
+    assert token not in caplog.text and "Pret" not in caplog.text and "4.20" not in caplog.text
+
+
 def test_failed_message_still_saves(conn):
     bot = SimpleNamespace(send_message=AsyncMock(side_effect=RuntimeError("telegram down")))
     status, _ = post(conn, {"amount": "4.20", "merchant": "Pret"}, bot=bot)

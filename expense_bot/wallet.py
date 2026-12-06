@@ -112,8 +112,25 @@ async def _send(state: _State, text: str, markup) -> None:
         log.warning("could not send the Apple Pay message", exc_info=True)
 
 
+@web.middleware
+async def _log_request(request: web.Request, handler):
+    # One line per request so a tap that never saved can be traced; never the token or the body.
+    start = time.monotonic()
+    status = 500
+    try:
+        response = await handler(request)
+        status = response.status
+        return response
+    except web.HTTPException as exc:
+        status = exc.status
+        raise
+    finally:
+        log.info("Apple Pay request %s %s -> %s in %.0f ms", request.method, request.path, status,
+                 (time.monotonic() - start) * 1000)
+
+
 def make_app(conn: sqlite3.Connection, bot, owner_id: int, limiter: RateLimiter | None = None) -> web.Application:
-    app = web.Application(client_max_size=MAX_BODY_BYTES)
+    app = web.Application(client_max_size=MAX_BODY_BYTES, middlewares=[_log_request])
     app[_STATE] = _State(conn, bot, owner_id, limiter or RateLimiter(limit=20, window=60.0))
     app.router.add_post(PATH, receive)
     return app
